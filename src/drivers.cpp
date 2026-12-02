@@ -30,7 +30,7 @@ namespace {
 		// what stays the same is the (signed) INF itself: find the published INF by its content
 		auto inf = ::read_file(adapter.inf);
 		if (inf.empty())
-			throw Error{ L"The running driver's INF is empty." };
+			throw Error{ L"The INF of WinPE's network driver is empty." };
 
 		auto package = DriverPackage{};
 		for (const auto& entry : std::filesystem::directory_iterator{ windows.root / L"Windows/INF" }) {
@@ -44,7 +44,7 @@ namespace {
 		}
 
 		if (package.published_inf.empty())
-			throw Error{ L"The running NIC driver package is missing from the offline Windows after driver injection." };
+			throw Error{ L"WinPE's network driver is missing from the network-boot Windows after DISM added it." };
 
 		// the package itself is in the driver store, usually in a folder named like the one in WinPE
 		auto store = windows.root / L"Windows/System32/DriverStore/FileRepository";
@@ -64,13 +64,13 @@ namespace {
 				continue;
 
 			if (!package.directory.empty())
-				throw Error{ L"Multiple offline driver-store packages match the running NIC driver." };
+				throw Error{ L"Multiple driver store packages in the network-boot Windows match WinPE's network driver." };
 
 			package.directory = entry.path();
 		}
 
 		if (package.directory.empty())
-			throw Error{ L"The signed NIC driver package is missing from the offline driver store." };
+			throw Error{ L"WinPE's network driver package is missing from the driver store of the network-boot Windows." };
 
 		return package;
 	}
@@ -103,7 +103,7 @@ namespace {
 		auto a = std::ifstream{ left, std::ios::binary };
 		auto b = std::ifstream{ right, std::ios::binary };
 		if (!a || !b)
-			throw Error{ L"Cannot compare the installed network driver binary." };
+			throw Error{ L"Cannot compare the network driver binary in the network-boot Windows." };
 
 		auto first = std::array<char, 65536>{};
 		auto second = std::array<char, 65536>{};
@@ -111,7 +111,7 @@ namespace {
 			a.read(first.data(), first.size());
 			b.read(second.data(), second.size());
 			if (a.bad() || b.bad())
-				throw Error{ L"Cannot read the installed network driver binary." };
+				throw Error{ L"Cannot read the network driver binary in the network-boot Windows." };
 
 			if (a.gcount() != b.gcount() || !std::equal(first.begin(), first.begin() + a.gcount(), second.begin()))
 				return false;
@@ -137,7 +137,7 @@ namespace {
 		if (relative && !relative->empty()) {
 			auto staged = package.directory / *relative;
 			if (!std::filesystem::is_regular_file(staged))
-				throw Error{ L"The driver service binary is missing from its offline package." };
+				throw Error{ L"The driver binary is missing from its package in the network-boot Windows." };
 
 			if (already_installed(staged))
 				return *installedImage;
@@ -150,7 +150,7 @@ namespace {
 		auto destination = driver_binary(windows, liveImage);
 		auto name = ::relative_inside(destination, windows.root / L"Windows/System32/drivers");
 		if (!name || name->empty() || name->has_parent_path())
-			throw Error{ L"The driver binary cannot be mapped safely into offline Windows." };
+			throw Error{ L"The driver binary cannot be mapped safely into the network-boot Windows." };
 
 		auto staged = std::filesystem::path{};
 		for (const auto& entry : std::filesystem::recursive_directory_iterator{ package.directory }) {

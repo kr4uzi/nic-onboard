@@ -52,7 +52,7 @@ WindowsInstallation nic_onboard::choose_windows(const std::vector<WindowsInstall
 		| std::ranges::to<std::vector>();
 
 	if (candidates.empty())
-		throw Error{ L"No matching Windows installation was found on an iSCSI disk." };
+		throw Error{ L"No Windows installation was found on the iSCSI disk." };
 
 	if (candidates.size() > 1)
 		throw Error{ L"Multiple Windows installations were found on iSCSI disks." };
@@ -94,7 +94,7 @@ NetworkAdapter nic_onboard::choose_adapter(const std::vector<NetworkAdapter>& ad
 BootPlan BootPlan::Create(const RegistrySnapshot& snapshot, const NetworkAdapter& adapter, const DriverPackage& package)
 {
 	if (snapshot.boot_control_set == 0 || snapshot.boot_control_set > 999 || package.published_inf.empty())
-		throw Error{ L"The offline control set or staged driver identity is invalid." };
+		throw Error{ L"The network-boot Windows has an invalid boot control set or staged driver name." };
 
 	// the adapter the image was installed with owns the TCP/IP bindings Windows boots with, so this machine's
 	// adapter takes over its GUID. adapters onboarded earlier did the same: several entries may share that GUID
@@ -122,7 +122,7 @@ BootPlan BootPlan::Create(const RegistrySnapshot& snapshot, const NetworkAdapter
 		original = originals.front();
 
 	if (!original)
-		throw Error{ L"The original boot adapter with TCP/IP bindings is missing or ambiguous." };
+		throw Error{ L"The original boot adapter of the network-boot Windows (with TCP/IP bindings) is missing or ambiguous." };
 
 	auto slot = onboarded ? existing->slot : std::uint32_t{ 0 };
 	if (!onboarded) {
@@ -131,7 +131,7 @@ BootPlan BootPlan::Create(const RegistrySnapshot& snapshot, const NetworkAdapter
 
 		// the instances are named 0000 to 9999
 		if (slot > 9999)
-			throw Error{ L"No network class instance slot is available." };
+			throw Error{ L"The network-boot Windows has no free network class instance slot." };
 	}
 
 	return BootPlan{

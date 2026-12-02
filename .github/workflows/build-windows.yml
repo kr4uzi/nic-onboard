@@ -4,6 +4,9 @@ on:
   push:
     branches: [main]
   pull_request:
+  # a published release gets the tested x64 and x86 executables attached (see the release job)
+  release:
+    types: [published]
   workflow_dispatch:
 
 permissions:
@@ -44,3 +47,27 @@ jobs:
           path: build/${{ matrix.preset }}/Release/nic-onboard.exe
           if-no-files-found: error
           retention-days: 30
+
+  release:
+    name: Attach executables to the release
+    if: github.event_name == 'release'
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    # the only job that can write to the repository, and it runs no code from it
+    permissions:
+      contents: write
+    steps:
+      - name: Download executables
+        uses: actions/download-artifact@v8
+        with:
+          pattern: nic-onboard-windows-*
+
+      - name: Upload release assets
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.event.release.tag_name }}
+        run: |
+          mv nic-onboard-windows-x64/nic-onboard.exe nic-onboard-x64.exe
+          mv nic-onboard-windows-x86/nic-onboard.exe nic-onboard-x86.exe
+          gh release upload "$TAG" nic-onboard-x64.exe nic-onboard-x86.exe --repo "$GITHUB_REPOSITORY" --clobber

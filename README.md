@@ -20,7 +20,7 @@ task<int> NicOnboard::Launch()
 	}
 
 	m_Window.SetTitle(L"Your network boot is ready");
-	m_Window.SetFooter(L"Restart this computer to start Windows.");
+	m_Window.SetFooter(L"Restart this computer to start Windows from the network.");
 	while (co_await m_Window.WaitForButton(L"Restart")) {
 		...
 		co_await m_WinPE.Reboot();
@@ -137,6 +137,17 @@ It uses the same `windows` and `windows-x86` CMake presets and the runner's prei
 After a successful run, open its summary and download **nic-onboard-windows-x64** or **nic-onboard-windows-x86** under **Artifacts**.
 Extract `nic-onboard.exe` from the downloaded ZIP. Artifacts are kept for 30 days.
 
+Releases: publishing a GitHub release runs the same workflow for the release's tag. After both builds and their tests
+pass, a separate job (the only one with `contents: write`) attaches `nic-onboard-x64.exe` and `nic-onboard-x86.exe`
+to that release; re-running it replaces them. To cut a release, push the tag and publish a release for it:
+
+```sh
+git tag v0.1.0 && git push origin v0.1.0
+gh release create v0.1.0 --generate-notes
+```
+
+With *immutable releases* enabled for the repository, assets cannot be added after publishing, so this job would fail.
+
 ## Use
 
 WinPE must already run the NIC with its driver (built into `boot.wim` or loaded with `drvload`). Start the program
@@ -187,13 +198,15 @@ cmake --build --preset host
 ctest --preset host
 ```
 
-- `policy`: choosing Windows and the adapter (with and without the iBFT MAC), parsing an iPXE-style iBFT, ambiguity,
-  GUID preservation, slot reuse, invalid control set.
+- `policy`: choosing Windows and the adapter (with and without the iBFT MAC; physical buses, missing driver parts),
+  parsing an iPXE-style iBFT (including damaged and skipped blocks), ambiguity, GUID preservation, ignoring software
+  adapters and duplicate GUIDs, slot reuse and gaps, a full class, boot flags, invalid control set.
 - `driver-path`: canonicalizing service paths from WinPE and existing installations, mapping them into offline
   Windows, and rejecting ambiguous or escaping paths. Windows path rules are tested even on Linux.
-- `nic-onboard`: the order of operations, stopping at each possible failure with the right row marked, waiting for the
-  iSCSI disk and its timeout, failed verification, Restart/Close/retry, a window that goes away, and that the `Worker`
-  runs elsewhere and resumes on the caller's thread.
+- `nic-onboard`: the order of operations and the row texts, stopping at each possible failure with the right row marked,
+  waiting for the iSCSI disk and its timeout, taking only local disks offline, never choosing a local Windows, failed
+  verification, Restart/Close/retry, a window that goes away, and that the `Worker` runs elsewhere and resumes on the
+  caller's thread.
 - `registry` (Windows builds): reads `Select\Default` when `Current` differs, rejects a missing default, invalid numbers
   or absent control sets, and reads strings without expanding WinPE environment variables. It uses a temporary key under the current
   user, without administrator privileges or changes to the live SYSTEM hive.

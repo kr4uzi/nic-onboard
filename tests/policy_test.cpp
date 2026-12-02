@@ -56,7 +56,9 @@ namespace {
 		// not the local one, and not WinPE's own X:
 		CHECK(choose_windows({ { L"C:\\", false }, { L"x:\\", true }, { L"W:\\", true } }).root == L"W:\\");
 		::expect_error(L"Multiple", [] { choose_windows({ { L"W:\\", true }, { L"V:\\", true } }); });
-		::expect_error(L"No matching", [] { choose_windows({ { L"C:\\", false } }); });
+		::expect_error(L"No Windows installation was found on the iSCSI disk", [] { choose_windows({ { L"C:\\", false } }); });
+		::expect_error(L"No Windows installation", [] { choose_windows({ { L"X:\\", true }, { L"C:\\", false } }); });
+		::expect_error(L"No Windows installation", [] { choose_windows({}); });
 	}
 
 	void adapter_selection()
@@ -75,6 +77,21 @@ namespace {
 		auto withoutDriver = ::adapter();
 		withoutDriver.inf.clear();
 		::expect_error(L"No matching", [&] { choose_adapter({ withoutDriver }, std::nullopt); });
+
+		// a working driver also means a service and a class instance
+		auto withoutService = ::adapter();
+		withoutService.service.clear();
+		auto withoutClass = ::adapter();
+		withoutClass.class_key.clear();
+		::expect_error(L"No matching", [&] { choose_adapter({ withoutService, withoutClass }, std::nullopt); });
+		::expect_error(L"The network adapter this machine booted from", [&] { choose_adapter({ withoutService }, L"001122334455"); });
+
+		// VMBUS (Hyper-V) and USB adapters are physical, software adapters are not - not even with the boot MAC
+		CHECK(choose_adapter({ ::adapter(L"VMBUS\\{f8615163}") }, std::nullopt).instance.starts_with(L"VMBUS"));
+		CHECK(choose_adapter({ ::adapter(L"usb\\vid_0b95&pid_1790") }, std::nullopt).instance.starts_with(L"usb"));
+		::expect_error(L"No matching", [&] { choose_adapter({ ::adapter(L"SWD\\MSRRAS"), ::adapter(L"ROOT\\NET\\0000") }, std::nullopt); });
+		::expect_error(L"The network adapter this machine booted from", [&] { choose_adapter({ ::adapter(L"ROOT\\NET\\0000") }, L"001122334455"); });
+		::expect_error(L"No matching", [&] { choose_adapter({}, std::nullopt); });
 
 		// the iBFT names the boot adapter among several, whatever the case of its MAC
 		CHECK(choose_adapter({ first, second }, L"aabbccddeeff").instance.ends_with(L"SLOT_2"));
@@ -125,8 +142,79 @@ namespace {
 
 		for (auto invalid : { 0u, 1000u }) {
 			observed.boot_control_set = invalid;
-			::expect_error(L"The offline control set", [&] { BootPlan::Create(observed, ::adapter(), ::package); });
+			::expect_error(L"The network-boot Windows has an invalid boot control set", [&] { BootPlan::Create(observed, ::adapter(), ::package); });
 		}
+
+		// 999 is the last valid control set, and a package without a published INF is not staged
+		observed = ::snapshot();
+		observed.boot_control_set = 999;
+		CHECK(BootPlan::Create(observed, ::adapter(), ::package).control_set == 999);
+		::expect_error(L"The network-boot Windows has an invalid boot control set", [&] { BootPlan::Create(::snapshot(), ::adapter(), DriverPackage{}); });
+	}
+
+	void boot_plan_details()
+	{
+		// the first free slot, wherever the gap is
+		auto observed = ::snapshot();
+		observed.classes.push_back({ 1, {}, L"ROOT\\NDISWAN", false });
+		observed.classes.push_back({ 3, {}, L"SWD\\MSRRAS", false });
+		auto plan = BootPlan::Create(observed, ::adapter(), ::package);
+		CHECK(plan.class_slot == 2);
+
+		// software adapters bound to TCP/IP, and entries without a GUID, are never the original boot adapter
+		observed = ::snapshot();
+		observed.classes.push_back({ 1, L"{vpn-guid}", L"ROOT\\VPN", true });
+		observed.classes.push_back({ 2, L"{wan-guid}", L"swd\\wan", true });
+		observed.classes.push_back({ 4, L"", L"PCI\\NOGUID", true });
+		observed.classes.push_back({ 5, L"{vmbus-guid}", L"VMBUS\\NIC", false });
+		plan = BootPlan::Create(observed, ::adapter(), ::package);
+		CHECK(plan.network_guid == L"{original-guid}" && plan.class_slot == 3);
+
+		// adapters onboarded earlier share the original GUID: that is still one original, whatever the case
+		observed = ::snapshot();
+		observed.classes.push_back({ 1, L"{ORIGINAL-guid}", L"PCI\\EARLIER", true });
+		plan = BootPlan::Create(observed, ::adapter(), ::package);
+		CHECK(plan.network_guid == L"{original-guid}" && plan.class_slot == 2);
+
+		// a VMBUS or USB adapter can be the original as well
+		observed = ::snapshot();
+		observed.classes.front().hardware_id = L"VMBUS\\{f8615163-df3e-46c5-913f-f2d2f965ed0e}";
+		CHECK(BootPlan::Create(observed, ::adapter(), ::package).network_guid == L"{original-guid}");
+		observed.classes.front().hardware_id = L"USB\\VID_0B95&PID_1790";
+		CHECK(BootPlan::Create(observed, ::adapter(), ::package).network_guid == L"{original-guid}");
+
+		// onboarded before, but that slot lost its binding: keep the slot, take the one original GUID
+		observed = ::snapshot();
+		observed.classes.push_back({ 6, L"{stale-guid}", L"PCI\\ONBOARDED", false });
+		observed.existing_device_slot = 6;
+		plan = BootPlan::Create(observed, ::adapter(), ::package);
+		CHECK(plan.class_slot == 6 && plan.network_guid == L"{original-guid}");
+
+		// the device points to a slot that does not exist (any more): it is a new adapter
+		observed = ::snapshot();
+		observed.existing_device_slot = 42;
+		plan = BootPlan::Create(observed, ::adapter(), ::package);
+		CHECK(plan.class_slot == 1);
+
+		// the service keeps the boot flags it has in WinPE and is loaded for the network boot
+		observed = ::snapshot();
+		observed.live_boot_flags = 0;
+		CHECK(BootPlan::Create(observed, ::adapter(), ::package).boot_flags == 1);
+		observed.live_boot_flags = 1;
+		CHECK(BootPlan::Create(observed, ::adapter(), ::package).boot_flags == 1);
+
+		// the binary's path is decided later, when it is in place
+		CHECK(plan.image_path.empty());
+
+		// 0000 to 9999 are all taken
+		observed = ::snapshot();
+		for (auto slot = std::uint32_t{ 1 }; slot <= 9999; slot++)
+			observed.classes.push_back({ slot, {}, L"ROOT\\FILLER", false });
+		::expect_error(L"The network-boot Windows has no free network class instance slot", [&] { BootPlan::Create(observed, ::adapter(), ::package); });
+
+		// unless this adapter already has one of them
+		observed.existing_device_slot = 9999;
+		CHECK(BootPlan::Create(observed, ::adapter(), ::package).class_slot == 9999);
 	}
 
 	// an iBFT as iPXE writes it: ACPI header, control block with the fixed four offsets, then the NIC blocks
@@ -205,6 +293,28 @@ namespace {
 		// no NIC at all, and a table too short to hold a control block
 		CHECK(!boot_mac_from_ibft(Ibft{}.bytes));
 		::expect_error(L"The iSCSI boot firmware table", [] { boot_mac_from_ibft(std::vector<std::byte>(40)); });
+
+		// something else where the control block should be
+		table = Ibft{};
+		table.Put(48, std::uint8_t{ 2 });
+		::expect_error(L"The iSCSI boot firmware table is damaged", [&] { boot_mac_from_ibft(table.bytes); });
+
+		// blocks that are not usable NICs are skipped: an all-zero MAC, another block type, a block cut off by the table end
+		table = Ibft{};
+		table.AddNic(0, 1 | 2, {});
+		table.AddNic(1, 1, second);
+		CHECK(boot_mac_from_ibft(table.bytes) == L"AABBCCDDEEFF");
+
+		table = Ibft{};
+		table.AddNic(0, 1 | 2, first);
+		table.Put(table.bytes.size() - 102, std::uint8_t{ 4 });
+		CHECK(!boot_mac_from_ibft(table.bytes));
+
+		table = Ibft{};
+		table.AddNic(0, 1, first);
+		table.AddNic(1, 1 | 2, second);
+		table.bytes.resize(table.bytes.size() - 1);
+		CHECK(boot_mac_from_ibft(table.bytes) == L"001122334455");
 	}
 
 	void verification()
@@ -226,6 +336,7 @@ int main()
 		::windows_selection();
 		::adapter_selection();
 		::boot_plan();
+		::boot_plan_details();
 		::ibft_parsing();
 		::verification();
 		std::println("windows, adapter and boot plan tests passed");

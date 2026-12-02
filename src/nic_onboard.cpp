@@ -4,6 +4,7 @@
 #include "window.h"
 
 #include <algorithm>
+#include <format>
 #include <ranges>
 #include <boost/asio/steady_timer.hpp>
 #include <boost/asio/use_awaitable.hpp>
@@ -26,7 +27,7 @@ task<int> NicOnboard::Launch()
 	}
 
 	m_Window.SetTitle(L"Your network boot is ready");
-	m_Window.SetFooter(L"Restart this computer to start Windows.");
+	m_Window.SetFooter(L"Restart this computer to start Windows from the network.");
 	while (co_await m_Window.WaitForButton(L"Restart")) {
 		try {
 			m_Window.SetFooter(L"Restarting\u2026");
@@ -83,7 +84,11 @@ task<void> NicOnboard::ProtectLocalDisks()
 
 	co_await m_Storage.IsolateDisks(local);
 
-	m_Window.Complete(L"Local disks isolated for this session");
+	// nothing is written to them: offline and disabled until WinPE restarts
+	if (local.empty())
+		m_Window.Complete(L"No local disks to take offline");
+	else
+		m_Window.Complete(std::format(L"{} local disk{} taken offline for this session (untouched)", local.size(), local.size() == 1 ? L"" : L"s"));
 }
 
 task<std::vector<Disk>> NicOnboard::WaitForIscsiDisk()
@@ -110,7 +115,7 @@ task<WindowsInstallation> NicOnboard::FindWindows()
 
 	auto windows = choose_windows(co_await m_Storage.FindWindowsInstallations());
 
-	m_Window.Complete(windows.root.wstring());
+	m_Window.Complete(std::format(L"{} on the iSCSI disk", windows.root.wstring()));
 	co_return windows;
 }
 
@@ -132,7 +137,7 @@ task<DriverPackage> NicOnboard::InstallDriver(const WindowsInstallation& windows
 
 	auto package = co_await m_Drivers.Install(windows, adapter);
 
-	m_Window.Complete(package.published_inf);
+	m_Window.Complete(std::format(L"Added to the network-boot Windows as {}", package.published_inf));
 	co_return package;
 }
 
@@ -145,7 +150,7 @@ task<BootPlan> NicOnboard::ConfigureBoot(const WindowsInstallation& windows, con
 	plan.image_path = co_await m_Drivers.InstallServiceBinary(windows, adapter, package, snapshot);
 	co_await m_Registry.Apply(windows, adapter, plan);
 
-	m_Window.Complete(L"Device instance and bindings configured");
+	m_Window.Complete(L"Adapter registered in the network-boot Windows");
 	co_return plan;
 }
 

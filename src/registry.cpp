@@ -116,12 +116,12 @@ namespace {
 
 		void Flush() const
 		{
-			::check(RegFlushKey(m_Key.get()), L"Flush offline SYSTEM hive");
+			::check(RegFlushKey(m_Key.get()), L"Save the SYSTEM hive of the network-boot Windows");
 		}
 
 		void SaveTo(const std::filesystem::path& file) const
 		{
-			::check(RegSaveKeyExW(m_Key.get(), file.c_str(), nullptr, REG_LATEST_FORMAT), L"Back up offline SYSTEM hive");
+			::check(RegSaveKeyExW(m_Key.get(), file.c_str(), nullptr, REG_LATEST_FORMAT), L"Back up the SYSTEM hive of the network-boot Windows");
 		}
 	};
 
@@ -162,7 +162,7 @@ namespace {
 			// loading a hive requires both
 			::enable_privilege(SE_BACKUP_NAME);
 			::enable_privilege(SE_RESTORE_NAME);
-			::check(RegLoadKeyW(HKEY_LOCAL_MACHINE, m_Mount.c_str(), (windows.root / L"Windows/System32/Config/SYSTEM").c_str()), L"Load offline SYSTEM hive");
+			::check(RegLoadKeyW(HKEY_LOCAL_MACHINE, m_Mount.c_str(), (windows.root / L"Windows/System32/Config/SYSTEM").c_str()), L"Load the SYSTEM hive of the network-boot Windows");
 			m_Loaded = true;
 		}
 
@@ -191,7 +191,7 @@ namespace {
 		{
 			// the temporary Key is closed again before the hive is unloaded: a hive with open keys stays loaded
 			Key::Open(Path(), true).Flush();
-			::check(RegUnLoadKeyW(HKEY_LOCAL_MACHINE, m_Mount.c_str()), L"Unload offline SYSTEM hive");
+			::check(RegUnLoadKeyW(HKEY_LOCAL_MACHINE, m_Mount.c_str()), L"Unload the SYSTEM hive of the network-boot Windows");
 			m_Loaded = false;
 		}
 	};
@@ -255,7 +255,7 @@ namespace {
 	{
 		auto hive = Hive{ windows };
 		if (hive.GetBootControlSet() != plan.control_set)
-			throw Error{ L"The selected offline control set changed before applying the boot plan." };
+			throw Error{ L"The boot control set of the network-boot Windows changed unexpectedly; nothing was written." };
 
 		// preserve the hive before our registry changes (DISM has already staged the driver). kept across later preparations
 		auto backup = windows.root / L"Windows/System32/Config/SYSTEM.nic-onboard-before";

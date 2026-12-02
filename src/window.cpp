@@ -29,10 +29,10 @@ namespace {
 	// one per Step
 	constexpr auto step_titles = std::array{
 		L"Initialize Windows PE",
-		L"Protect local storage",
-		L"Find your Windows disk",
-		L"Identify the network adapter",
-		L"Prepare the network driver",
+		L"Take local disks offline",
+		L"Find the network-boot Windows",
+		L"Identify the boot network adapter",
+		L"Add the network driver",
 		L"Configure network boot",
 		L"Verify the configuration"
 	};
@@ -510,7 +510,7 @@ void Window::Fail(const std::wstring_view& reason)
 	if (!m_Impl->m_Window)
 		return;
 
-	// "Find your Windows disk" -> "Could not find your Windows disk"
+	// "Find the network-boot Windows" -> "Could not find the network-boot Windows"
 	auto heading = std::wstring{};
 	if (m_Impl->m_Running) {
 		heading = ::step_titles[*m_Impl->m_Running];

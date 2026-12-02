@@ -63,7 +63,7 @@ namespace {
 		// a disk we cannot classify could be either: better stop than take the wrong one offline
 		const auto& descriptor = *reinterpret_cast<const STORAGE_DEVICE_DESCRIPTOR*>(buffer.data());
 		if (descriptor.BusType == BusTypeUnknown)
-			throw Error{ L"A disk has an unknown bus type. Storage isolation was stopped." };
+			throw Error{ L"A disk reports an unknown bus type, so it is unclear whether it is a local disk or the iSCSI disk." };
 
 		return descriptor.BusType == BusTypeiScsi;
 	}
@@ -125,7 +125,7 @@ namespace {
 			});
 
 			if (disk.iscsi || found == current.end() || found->iscsi)
-				throw Error{ L"Disk identity changed before isolation; no further disks were changed." };
+				throw Error{ L"The disks changed just before the local ones were taken offline; no disk was changed." };
 		}
 
 		for (const auto& disk : selected) {
@@ -140,7 +140,7 @@ namespace {
 				attributes.Persist = FALSE;
 				attributes.Attributes = DISK_ATTRIBUTE_OFFLINE;
 				attributes.AttributesMask = DISK_ATTRIBUTE_OFFLINE;
-				::control(device.get(), IOCTL_DISK_SET_DISK_ATTRIBUTES, &attributes, sizeof(attributes), nullptr, 0, L"Offline local disk");
+				::control(device.get(), IOCTL_DISK_SET_DISK_ATTRIBUTES, &attributes, sizeof(attributes), nullptr, 0, L"Take local disk offline");
 			}
 
 			device.reset();

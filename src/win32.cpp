@@ -53,15 +53,15 @@ std::uint32_t nic_onboard::read_boot_control_set(HKEY systemHive)
 	auto size = DWORD{ sizeof(selected) };
 	auto code = RegGetValueW(systemHive, L"Select", L"Default", RRF_RT_REG_DWORD, nullptr, &selected, &size);
 	if (code != ERROR_SUCCESS)
-		throw system_error(L"Read offline Select\\Default", code);
+		throw system_error(L"Read Select\\Default of the network-boot Windows", code);
 
 	if (selected == 0 || selected > 999)
-		throw Error{ L"The offline SYSTEM hive has no valid default boot control set." };
+		throw Error{ L"The network-boot Windows has no valid default boot control set." };
 
 	auto key = HKEY{};
 	code = RegOpenKeyExW(systemHive, std::format(L"ControlSet{:03}", selected).c_str(), 0, KEY_READ, &key);
 	if (code != ERROR_SUCCESS)
-		throw system_error(L"Open the default boot control set", code);
+		throw system_error(L"Open the default boot control set of the network-boot Windows", code);
 
 	RegCloseKey(key);
 	return selected;

@@ -54,7 +54,12 @@ namespace {
 		};
 		CHECK(g_Machine.calls == expected);
 		CHECK(std::ranges::all_of(g_Machine.rows, [](const auto& row) { return row.state == RowState::completed; }));
-		CHECK(g_Machine.rows[2].message == L"W:\\" && g_Machine.rows[3].message == L"Test Ethernet" && g_Machine.rows[4].message == L"oem9.inf");
+		// every row says which disk and which Windows it means
+		CHECK(g_Machine.rows[1].message == L"1 local disk taken offline for this session (untouched)");
+		CHECK(g_Machine.rows[2].message == L"W:\\ on the iSCSI disk" && g_Machine.rows[3].message == L"Test Ethernet");
+		CHECK(g_Machine.rows[4].message == L"Added to the network-boot Windows as oem9.inf");
+		CHECK(g_Machine.rows[5].message == L"Adapter registered in the network-boot Windows");
+		CHECK(g_Machine.titles == std::vector<std::wstring>{ L"Your network boot is ready" });
 
 		// only the local disk was taken offline
 		CHECK(g_Machine.isolated.size() == 1 && g_Machine.isolated.front().number == 0);
@@ -124,6 +129,52 @@ namespace {
 		CHECK(launch(std::chrono::seconds{ 0 }) == 1);
 		CHECK(g_Machine.rows[1].state == RowState::failed && g_Machine.error.starts_with(L"No iSCSI disk appeared."));
 		CHECK(!called("isolate-disks"));
+	}
+
+	void takes_only_local_disks_offline()
+	{
+		// several local disks, the iSCSI disk in between: all local ones and nothing else
+		g_Machine = {};
+		g_Machine.disks = { { 0, L"local-0", false }, { 1, L"iscsi", true }, { 2, L"local-2", false } };
+		g_Machine.clicks = { false };
+		CHECK(launch() == 0);
+		CHECK(g_Machine.isolated.size() == 2 && std::ranges::none_of(g_Machine.isolated, &Disk::iscsi));
+		CHECK(g_Machine.isolated[0].instance == L"local-0" && g_Machine.isolated[1].instance == L"local-2");
+		CHECK(g_Machine.rows[1].message == L"2 local disks taken offline for this session (untouched)");
+
+		// a diskless machine: nothing to take offline, and the row says so
+		g_Machine = {};
+		g_Machine.disks = { { 0, L"iscsi", true } };
+		g_Machine.clicks = { false };
+		CHECK(launch() == 0);
+		CHECK(g_Machine.isolated.empty() && g_Machine.rows[1].message == L"No local disks to take offline");
+
+		// the disks are taken from the answer which had the iSCSI disk in it
+		g_Machine = {};
+		g_Machine.polls_without_iscsi = 2;
+		g_Machine.clicks = { false };
+		CHECK(launch() == 0);
+		CHECK(std::ranges::count(g_Machine.calls, std::string{ "get-disks" }) == 3);
+		CHECK(g_Machine.isolated.size() == 1 && g_Machine.isolated.front().instance == L"local");
+	}
+
+	void never_chooses_a_local_windows()
+	{
+		// a Windows on a local disk that still has its drive letter is passed over
+		g_Machine = {};
+		g_Machine.installations = { { L"C:\\", false }, { L"W:\\", true } };
+		g_Machine.clicks = { false };
+		CHECK(launch() == 0);
+		CHECK(g_Machine.rows[2].message == L"W:\\ on the iSCSI disk");
+
+		// and it is never taken instead of a missing iSCSI one: nothing is written anywhere
+		g_Machine = {};
+		g_Machine.installations = { { L"C:\\", false }, { L"X:\\", true } };
+		g_Machine.clicks = { true };
+		CHECK(launch() == 1);
+		CHECK(g_Machine.rows[2].state == RowState::failed);
+		CHECK(g_Machine.error == L"No Windows installation was found on the iSCSI disk.");
+		CHECK(!called("install-driver") && !called("apply-plan") && !g_Machine.applied);
 	}
 
 	void refuses_ambiguity_and_failed_verification()
@@ -236,6 +287,8 @@ int main()
 		::closing_the_window_does_not_restart();
 		::stops_at_the_first_failure();
 		::waits_for_the_iscsi_disk();
+		::takes_only_local_disks_offline();
+		::never_chooses_a_local_windows();
 		::refuses_ambiguity_and_failed_verification();
 		::restart_can_be_tried_again();
 		::stops_when_the_window_breaks();
